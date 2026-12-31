@@ -1,0 +1,308 @@
+@page "/memberships"
+@attribute [Authorize]
+@implements IDisposable
+@inject MembershipService Members
+@inject CalendarService Calendar
+@inject AdminService Admin
+@inject SettingsService Settings
+@inject BookingEvents Events
+
+<PageTitle>@T["nav.memberships"] – @T["app.name"]</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["nav.memberships"]</h1>
+        <p>@T["membership.subtitle"]</p>
+    </div>
+</div>
+
+@if (message is not null)
+{
+    <div class="alert alert-ok mb-1" role="status">✓ @message</div>
+}
+@if (error is not null)
+{
+    <div class="alert alert-error mb-1" role="alert">@error</div>
+}
+
+@if (loaded)
+{
+    <div class="layout-2">
+        <section class="card">
+            <div class="card-head"><h2>@(actor.IsAdmin ? T["membership.all"] : T["membership.mine"])</h2></div>
+            @if (memberships.Count == 0)
+            {
+                <p class="card-body muted">@T["membership.none"]</p>
+            }
+            else
+            {
+                <ul class="card-list">
+                    @foreach (var m in memberships)
+                    {
+                        var id = m.Id;
+                        <li class="list-item">
+                            <div class="grow">
+                                <strong>@m.Resource.DisplayName()</strong>
+                                <p class="small muted">
+                                    @if (actor.IsAdmin)
+                                    {
+                                        <text>@m.Member.Name · </text>
+                                    }
+                                    @Formats.Date(m.StartDate) – @Formats.Date(m.EndDate) · @(m.Months == 0 ? T[$"resource.types.{m.Resource.Type}"] : T["membership.months", m.Months])
+                                    @if (m.CancelledUtc is not null)
+                                    {
+                                        <span class="badge">@T["membership.ended_early"]</span>
+                                    }
+                                </p>
+                            </div>
+                            @if (actor.IsAdmin && m.CancelledUtc is null)
+                            {
+                                @if (confirmEnd == id)
+                                {
+                                    <div class="row">
+                                        <button type="button" class="btn btn-danger btn-sm" @onclick="() => EndAsync(id)">@T["membership.confirm_end"]</button>
+                                        <button type="button" class="btn btn-ghost btn-sm" @onclick="() => confirmEnd = null">@T["app.cancel"]</button>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-secondary btn-sm" @onclick="() => confirmEnd = id">@T["membership.end"]</button>
+                                }
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+
+        <aside class="stack">
+            @if (resources.Count == 0 && !actor.IsAdmin)
+            {
+                <p class="card card-body muted">@T["membership.nothing_offered"]</p>
+            }
+            else
+            {
+                <form class="card card-body stack-sm" @onsubmit="CreateAsync">
+                    <h2>@T["membership.new"]</h2>
+                    <div class="field">
+                        <label for="m-type">@T["membership.type"]</label>
+                        <select id="m-type" class="input" @bind="type" @bind:after="FitSelection">
+                            @foreach (var t in Types)
+                            {
+                                <option value="@t">@T[$"resource.types.{t}"]</option>
+                            }
+                        </select>
+                    </div>
+                    @if (Offered.Count == 0)
+                    {
+                        <p class="small">@T["membership.type_empty"]</p>
+                        <button type="button" class="btn btn-secondary btn-block" @onclick="AddPlansAsync">@T["membership.add_standard"]</button>
+                    }
+                    else
+                    {
+                        <div class="field">
+                            <label for="m-resource">@T["membership.plan"]</label>
+                            <select id="m-resource" class="input" @bind="resourceId" @bind:after="FitTerm">
+                                @foreach (var r in Offered)
+                                {
+                                    <option value="@r.Id">@Label(r)</option>
+                                }
+                            </select>
+                            <span class="hint">@resources.FirstOrDefault(r => r.Id == resourceId)?.DisplayDescription()</span>
+                        </div>
+                    }
+                    @if (actor.IsAdmin)
+                    {
+                        <div class="field">
+                            <label for="m-member">@T["membership.member"]</label>
+                            <select id="m-member" class="input" @bind="memberId">
+                                @foreach (var u in users)
+                                {
+                                    <option value="@u.Id">@u.Name</option>
+                                }
+                            </select>
+                            <a class="small" href="/admin/users/new">@T["membership.add_person"]</a>
+                        </div>
+                    }
+                    <div class="field">
+                        <label for="m-start">@T["membership.start"]</label>
+                        <input id="m-start" type="date" class="input" required @bind="start" />
+                    </div>
+                    @if (SelectedType.PassDays() is null)
+                    {
+                        <div class="field">
+                            <label for="m-months">@T["membership.term"]</label>
+                            <select id="m-months" class="input" @bind="months">
+                                @foreach (var term in MembershipService.Terms(SelectedType))
+                                {
+                                    <option value="@term">@T["membership.months", term]</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    <p class="small">@T["membership.ends_on", Formats.Date(MembershipService.EndDate(SelectedType, start, months))]</p>
+                    @if (SelectedType.UsesDesk())
+                    {
+                        <p class="small">@T["membership.desks_free", FreeOf(deskHolds, MembershipService.Desks), MembershipService.Desks]</p>
+                    }
+                    else if (SelectedType == ResourceType.Office)
+                    {
+                        <p class="small">@T["membership.offices_free", FreeOf(officeHolds, MembershipService.Offices), MembershipService.Offices]</p>
+                    }
+                    <p class="small muted">@T["membership.commitment"]</p>
+                    <button type="submit" class="btn btn-primary" disabled="@(saving || Offered.Count == 0)">@T["membership.confirm"]</button>
+                </form>
+            }
+            @if (actor.IsAdmin)
+            {
+                <section class="card card-body stack-sm">
+                    <h2>@T["membership.offers"]</h2>
+                    <p class="small muted">@T["membership.offers_hint"]</p>
+                    <a class="btn btn-secondary" href="/admin/resources/new?type=DeskPlan">@T["membership.add_desk"]</a>
+                    <a class="btn btn-secondary" href="/admin/resources/new?type=Office">@T["membership.add_office"]</a>
+                    <a class="btn btn-ghost" href="/admin/resources">@T["membership.edit_offers"]</a>
+                </section>
+            }
+        </aside>
+    </div>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private Actor actor = new(0, false);
+    private List<Membership> memberships = [];
+    private List<Resource> resources = [];
+    private List<User> users = [];
+    private Dictionary<int, DateOnly> takenUntil = [];
+    private List<(DateOnly Start, DateOnly End)> deskHolds = [];
+    private List<(DateOnly Start, DateOnly End)> officeHolds = [];
+    private int resourceId;
+    private ResourceType type;
+    private bool typeChosen;
+    private int memberId;
+    private DateOnly start;
+    private int months = 1;
+    private int? confirmEnd;
+    private bool loaded;
+    private bool saving;
+    private string? message;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        actor = (await AuthState).User.Actor();
+        start = Settings.Clock.Today;
+        memberId = actor.UserId;
+        if (actor.IsAdmin)
+        {
+            users = (await Admin.UsersAsync()).Where(u => u.IsActive).ToList();
+        }
+        await LoadAsync();
+        Events.ResourcesChanged += OnResourcesChanged;
+    }
+
+    private async Task LoadAsync()
+    {
+        resources = (await Calendar.ResourcesAsync(memberships: true)).ToList();
+        memberships = await Members.ListAsync(actor);
+        takenUntil = await Members.TakenUntilAsync();
+        deskHolds = await Members.DeskHoldsAsync();
+        officeHolds = await Members.OfficeHoldsAsync();
+        // Start on a type that has something to choose.
+        if (!typeChosen || !Types.Contains(type))
+        {
+            type = resources.Count > 0 ? resources[0].Type : ResourceTypeExtensions.MembershipTypes[0];
+            typeChosen = true;
+        }
+        FitSelection();
+        loaded = true;
+    }
+
+    // Administrators see every type, so that a missing one can be added; members only what is offered.
+    private IEnumerable<ResourceType> Types =>
+        ResourceTypeExtensions.MembershipTypes.Where(t => actor.IsAdmin || resources.Any(r => r.Type == t));
+
+    private List<Resource> Offered => resources.Where(r => r.Type == type).ToList();
+
+    private ResourceType SelectedType => type;
+
+    private void FitSelection()
+    {
+        if (Offered.All(r => r.Id != resourceId))
+        {
+            resourceId = Offered.FirstOrDefault()?.Id ?? 0;
+        }
+        FitTerm();
+    }
+
+    private async Task AddPlansAsync()
+    {
+        message = error = null;
+        await Admin.AddStandardPlansAsync(actor);
+        await LoadAsync();
+    }
+
+    // A length chosen for one resource may not be offered for the next one.
+    private void FitTerm()
+    {
+        var terms = MembershipService.Terms(SelectedType);
+        if (!terms.Contains(months))
+        {
+            months = terms[0];
+        }
+    }
+
+    private int FreeOf(List<(DateOnly Start, DateOnly End)> held, int total)
+    {
+        var from = start < Settings.Clock.Today ? Settings.Clock.Today : start;
+        var end = MembershipService.EndDate(SelectedType, start, months);
+        return end < from ? total : Math.Max(0, total - MembershipService.PeakUse(held, from, end));
+    }
+
+    private string Label(Resource r) =>
+        takenUntil.TryGetValue(r.Id, out var until) ? $"{r.DisplayName()} – {T["membership.taken_until", Formats.Date(until)]}" : r.DisplayName();
+
+    private async Task CreateAsync()
+    {
+        message = error = null;
+        saving = true;
+        try
+        {
+            await Members.CreateAsync(actor, resourceId, start, months, actor.IsAdmin ? memberId : null);
+            message = T["membership.created"];
+        }
+        catch (MembershipException e)
+        {
+            error = T[$"membership.problem.{e.Problem}"];
+        }
+        saving = false;
+        await LoadAsync();
+    }
+
+    private async Task EndAsync(int id)
+    {
+        message = error = null;
+        confirmEnd = null;
+        try
+        {
+            await Members.EndAsync(actor, id);
+            message = T["membership.ended"];
+        }
+        catch (MembershipException e)
+        {
+            error = T[$"membership.problem.{e.Problem}"];
+        }
+        await LoadAsync();
+    }
+
+    private void OnResourcesChanged(IReadOnlyCollection<int> ids) =>
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+
+    public void Dispose() => Events.ResourcesChanged -= OnResourcesChanged;
+}

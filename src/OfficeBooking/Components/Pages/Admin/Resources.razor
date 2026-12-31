@@ -1,0 +1,137 @@
+@page "/admin/resources"
+@inject CalendarService Calendar
+@inject AdminService Admin
+
+<PageTitle>@T["nav.resources"] – @T["app.name"]</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["nav.resources"]</h1>
+        <p>@T["admin.resources.subtitle"]</p>
+    </div>
+    <a class="btn btn-primary" href="/admin/resources/new">+ @T["admin.resources.new"]</a>
+</div>
+
+<div class="layout-2">
+    <section class="card">
+        <div class="table-wrap">
+            <table class="table table-cards">
+                <thead>
+                    <tr>
+                        <th scope="col">@T["admin.resources.name"]</th>
+                        <th scope="col">@T["admin.resources.type"]</th>
+                        <th scope="col" class="nowrap">@T["admin.resources.capacity"]</th>
+                        <th scope="col">@T["resource.equipment"]</th>
+                        <th scope="col">@T["admin.status"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in resources)
+                    {
+                        <tr>
+                            <td data-label="@T["admin.resources.name"]">
+                                <a href="@($"/admin/resources/{r.Id}")"><strong>@r.DisplayName()</strong></a>
+                                @if (!string.IsNullOrEmpty(r.DisplayLocation()))
+                                {
+                                    <div class="small muted">@r.DisplayLocation()</div>
+                                }
+                            </td>
+                            <td data-label="@T["admin.resources.type"]" class="nowrap"><ResourceIcon Type="r.Type" /> @T[$"resource.types.{r.Type}"]</td>
+                            <td data-label="@T["admin.resources.capacity"]">@r.Capacity</td>
+                            <td data-label="@T["resource.equipment"]" class="small">@string.Join(", ", r.Equipment.Select(e => e.DisplayName()).Order())</td>
+                            <td data-label="@T["admin.status"]">
+                                @if (r.IsActive)
+                                {
+                                    <span class="badge badge-ok">@T["admin.active"]</span>
+                                }
+                                else
+                                {
+                                    <span class="badge">@T["admin.inactive"]</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <aside class="stack">
+        <section class="card card-body stack-sm">
+            <h2>@T["resource.equipment"]</h2>
+            <p class="small muted">@T["admin.equipment.hint"]</p>
+            @if (equipment.Count > 0)
+            {
+                <ul class="card-list">
+                    @foreach (var item in equipment)
+                    {
+                        var id = item.Id;
+                        <li class="equipment-row">
+                            <span>@item.Name</span>
+                            <input class="input" maxlength="60" lang="zh-CN" value="@item.NameZh" placeholder="@T["admin.equipment.name_zh"]"
+                                   aria-label="@T["admin.equipment.name_zh_of", item.Name]" @onchange="e => SetChineseAsync(id, e.Value?.ToString())" />
+                            <button type="button" class="btn btn-ghost btn-sm" @onclick="() => DeleteEquipmentAsync(id)"
+                                    aria-label="@T["admin.equipment.delete", item.Name]">×</button>
+                        </li>
+                    }
+                </ul>
+            }
+            <form class="stack-sm" @onsubmit="AddEquipmentAsync">
+                <label class="sr-only" for="new-equipment">@T["admin.equipment.new"]</label>
+                <input id="new-equipment" class="input" maxlength="60" placeholder="@T["admin.equipment.new"]" @bind="newEquipment" />
+                <label class="sr-only" for="new-equipment-zh">@T["admin.equipment.name_zh"]</label>
+                <input id="new-equipment-zh" class="input" maxlength="60" lang="zh-CN" placeholder="@T["admin.equipment.name_zh"]" @bind="newEquipmentZh" />
+                <button type="submit" class="btn btn-secondary">@T["admin.add"]</button>
+            </form>
+            @if (error is not null)
+            {
+                <div class="alert alert-error" role="alert">@error</div>
+            }
+        </section>
+    </aside>
+</div>
+
+@code {
+    private List<Resource> resources = [];
+    private List<EquipmentItem> equipment = [];
+    private string? newEquipment;
+    private string? newEquipmentZh;
+    private string? error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        resources = await Calendar.ResourcesAsync(includeInactive: true, all: true);
+        equipment = await Calendar.EquipmentAsync();
+    }
+
+    private async Task AddEquipmentAsync()
+    {
+        error = null;
+        try
+        {
+            await Admin.AddEquipmentAsync(newEquipment ?? "", newEquipmentZh);
+            newEquipment = null;
+            newEquipmentZh = null;
+        }
+        catch (AdminException e)
+        {
+            error = T[$"admin.error.{e.Key}", e.Detail];
+        }
+        await LoadAsync();
+    }
+
+    private async Task SetChineseAsync(int id, string? nameZh)
+    {
+        await Admin.SetEquipmentChineseNameAsync(id, nameZh);
+        await LoadAsync();
+    }
+
+    private async Task DeleteEquipmentAsync(int id)
+    {
+        error = null;
+        await Admin.DeleteEquipmentAsync(id);
+        await LoadAsync();
+    }
+}

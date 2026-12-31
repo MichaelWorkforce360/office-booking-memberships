@@ -1,0 +1,128 @@
+@page "/setup"
+@layout AuthLayout
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@inject AccountService Accounts
+@inject NavigationManager Navigation
+@inject SuiteSettings Suite
+@inject SetupCode Code
+
+<PageTitle>@T["setup.title"] – @T["app.name"]</PageTitle>
+
+<div class="card card-body stack">
+    <div class="row-between">
+        <div class="auth-brand">
+            <img src="logo.png" alt="" />
+            <div>
+                <h1>@T["setup.title"]</h1>
+                @if (state != SetupState.Code)
+                {
+                    <p class="muted small">@T["setup.subtitle"]</p>
+                }
+            </div>
+        </div>
+        <LanguageSwitch Light="true" />
+    </div>
+
+    @if (state == SetupState.Code)
+    {
+        <p class="small">@T["setup.code_intro"]</p>
+    }
+
+    @if (message is not null)
+    {
+        <div class="alert alert-error" role="alert">@message</div>
+    }
+
+    <EditForm Model="Input" FormName="setup" OnValidSubmit="CreateAsync" method="post" class="stack">
+        @if (state == SetupState.Code)
+        {
+            <div class="field">
+                <label for="code">@T["setup.code"]</label>
+                <InputText id="code" class="input" @bind-Value="Input.Code" autocomplete="off" required aria-describedby="code-hint" />
+                <span class="hint" id="code-hint">@T["setup.code_hint"]</span>
+            </div>
+        }
+        <div class="field">
+            <label for="name">@T["user.name"]</label>
+            <InputText id="name" class="input" @bind-Value="Input.Name" autocomplete="name" required maxlength="100" />
+        </div>
+        <div class="field">
+            <label for="email">@T["user.email"]</label>
+            <InputText id="email" type="email" class="input" @bind-Value="Input.Email" autocomplete="username" required />
+        </div>
+        <div class="field">
+            <label for="password">@T["user.password"]</label>
+            <InputText id="password" type="password" class="input" @bind-Value="Input.Password" autocomplete="new-password" required minlength="@AccountService.MinPasswordLength" />
+            <span class="hint">@T["user.password_hint", AccountService.MinPasswordLength]</span>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">@T["setup.submit"]</button>
+    </EditForm>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private SetupInput Input { get; set; } = default!;
+
+    private SetupState state;
+    private string? message;
+
+    public sealed class SetupInput
+    {
+        public string Name { get; set; } = "";
+
+        public string Email { get; set; } = "";
+
+        public string Password { get; set; } = "";
+
+        public string Code { get; set; } = "";
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        state = Suite.LocalLogin ? await Accounts.SetupStateAsync(Suite.Isolated) : SetupState.Done;
+        if (state == SetupState.Done)
+        {
+            Navigation.NavigateTo("/login");
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (!Suite.LocalLogin)
+        {
+            return;
+        }
+        var codeGiven = Code.Matches(Input.Code);
+        if (state == SetupState.Code && !codeGiven)
+        {
+            message = T["setup.code_wrong"];
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(Input.Name) || Input.Name.Trim().Length > 100
+            || !System.Net.Mail.MailAddress.TryCreate(Input.Email.Trim(), out _))
+        {
+            message = T["setup.invalid"];
+            return;
+        }
+        if (!AccountService.IsValidPassword(Input.Password))
+        {
+            message = T["user.password_hint", AccountService.MinPasswordLength];
+            return;
+        }
+        var user = await Accounts.CreateFirstAdminAsync(Input.Name, Input.Email, Input.Password, Text.CurrentLanguage, Suite.Isolated, codeGiven);
+        if (user is null)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, AccountService.Principal(user));
+        Navigation.NavigateTo("/admin/resources", forceLoad: true);
+    }
+}

@@ -1,0 +1,102 @@
+@inherits LayoutComponentBase
+@using Microsoft.AspNetCore.Components.Sections
+@inject NavigationManager Navigation
+@inject SuiteSettings Suite
+
+<a class="skip-link" href="@SkipHref">@T["nav.skip"]</a>
+<header class="topbar">
+    <div class="topbar-inner">
+        @* The way back to the suite is always first, at every width, with the whole name and never only in the menu. *@
+        @if (Suite.SuiteUrl.Length > 0)
+        {
+            <a class="suite-link" href="@(Suite.SuiteUrl + "/")" aria-label="@T["sso.suite_link"]">
+                <span aria-hidden="true">←</span>
+                <span>@T["sso.suite_link"]</span>
+            </a>
+        }
+        <a class="brand" href="/">
+            <img src="logo.png" alt="@T["app.name"]" />
+        </a>
+        @if (Suite.Isolated)
+        {
+            <AuthorizeView Roles="Admin" Context="admin"><span class="isolated-badge">@T["isolated.badge"]</span></AuthorizeView>
+        }
+        <AuthorizeView>
+            <Authorized>
+                <nav class="nav" aria-label="@T["nav.main"]">
+                    <NavLink href="/" Match="NavLinkMatch.All">@T["nav.find"]</NavLink>
+                    <NavLink href="/calendar">@T["nav.calendar"]</NavLink>
+                    <NavLink href="/bookings">@T["nav.my_bookings"]</NavLink>
+                    <NavLink href="/memberships">@T["nav.memberships"]</NavLink>
+                </nav>
+                <div class="nav-right">
+                    @if (Suite.SuiteUrl.Length > 0)
+                    {
+                        <SectionOutlet SectionName="@SuiteBar.BellSection" />
+                    }
+                    <LanguageSwitch />
+                    @if (context.User.IsAdmin())
+                    {
+                        <details class="menu">
+                            <summary>@T["nav.admin"]</summary>
+                            <div class="menu-list">
+                                <a href="/admin/resources">@T["nav.resources"]</a>
+                                <a href="/admin/schedule">@T["nav.schedule"]</a>
+                                <a href="/admin/users">@T["nav.users"]</a>
+                                <a href="/admin/reports">@T["nav.reports"]</a>
+                                <a href="/admin/settings">@T["nav.settings"]</a>
+                            </div>
+                        </details>
+                    }
+                    <details class="menu">
+                        <summary><span class="user-name" title="@context.User.Identity?.Name">@context.User.Identity?.Name</span></summary>
+                        <div class="menu-list">
+                            <a href="/account">@T["nav.account"]</a>
+                            <hr />
+                            <form method="post" action="/logout">
+                                <AntiforgeryToken />
+                                <button type="submit">@T["nav.sign_out"]</button>
+                            </form>
+                        </div>
+                    </details>
+                </div>
+                <details class="mobile-nav">
+                    <summary>☰ @T["nav.menu"]</summary>
+                    <nav aria-label="@T["nav.main"]">
+                        <NavLink href="/" Match="NavLinkMatch.All">@T["nav.find"]</NavLink>
+                        <NavLink href="/calendar">@T["nav.calendar"]</NavLink>
+                        <NavLink href="/bookings">@T["nav.my_bookings"]</NavLink>
+                        <NavLink href="/memberships">@T["nav.memberships"]</NavLink>
+                        @if (context.User.IsAdmin())
+                        {
+                            <NavLink href="/admin/resources">@T["nav.resources"]</NavLink>
+                            <NavLink href="/admin/schedule">@T["nav.schedule"]</NavLink>
+                            <NavLink href="/admin/users">@T["nav.users"]</NavLink>
+                            <NavLink href="/admin/reports">@T["nav.reports"]</NavLink>
+                            <NavLink href="/admin/settings">@T["nav.settings"]</NavLink>
+                        }
+                        <NavLink href="/account">@T["nav.account"]</NavLink>
+                        <form method="post" action="/logout">
+                            <AntiforgeryToken />
+                            <button type="submit">@T["nav.sign_out"] (@context.User.Identity?.Name)</button>
+                        </form>
+                    </nav>
+                </details>
+            </Authorized>
+        </AuthorizeView>
+    </div>
+</header>
+<AuthorizeView>
+    <Authorized>
+        <SuiteBar />
+    </Authorized>
+</AuthorizeView>
+
+<main id="main" tabindex="-1">
+    @Body
+</main>
+<footer class="footer">@T["app.footer"]</footer>
+
+@code {
+    private string SkipHref => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#main";
+}

@@ -1,0 +1,204 @@
+@page "/admin/reports"
+@using System.Globalization
+@inject ReportService ReportData
+@inject SettingsService Settings
+
+<PageTitle>@T["nav.reports"] – @T["app.name"]</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["nav.reports"]</h1>
+        <p>@T["report.subtitle"]</p>
+    </div>
+    @if (report is not null)
+    {
+        <a class="btn btn-secondary" href="@($"/admin/reports/{Key(report.Month)}.csv")" download>@T["report.download"]</a>
+    }
+</div>
+
+<div class="field mb-1 report-month">
+    <label for="report-month">@T["report.month"]</label>
+    <select id="report-month" class="input" @bind="selected" @bind:after="LoadAsync">
+        @foreach (var month in options)
+        {
+            <option value="@Key(month)">@Name(month)</option>
+        }
+    </select>
+</div>
+
+@if (report is not null)
+{
+    <div class="report-totals mb-1">
+        <div class="card card-body"><span class="small muted">@T["report.revenue"]</span><strong>@Money(report.Revenue)</strong></div>
+        <div class="card card-body"><span class="small muted">@T["report.bookings"]</span><strong>@report.Bookings</strong><span class="small muted">@T["report.hours_total", report.Hours.ToString("0.##")]</span></div>
+        <div class="card card-body"><span class="small muted">@T["report.memberships"]</span><strong>@report.Memberships</strong><span class="small muted">@T["report.new", report.NewMemberships]</span></div>
+    </div>
+
+    var unpriced = report.Lines.Where(l => l.Unpriced).ToList();
+    @if (unpriced.Count > 0)
+    {
+        <div class="alert alert-error mb-1" role="alert">
+            <span>
+                @T["report.unpriced"]
+                @foreach (var line in unpriced)
+                {
+                    <a href="@($"/admin/resources/{line.ResourceId}")">@line.Name</a>
+                }
+            </span>
+        </div>
+    }
+
+    @* Charts are drawn with SVG attributes, because the content security policy allows no inline styles. *@
+    var months = Enumerable.Reverse(year).ToList();
+    <div class="report-charts mb-1">
+        @foreach (var (title, value, format) in new (string, Func<MonthReport, decimal>, Func<decimal, string>)[]
+        {
+            ("report.chart_revenue", m => m.Revenue, Money),
+            ("report.chart_bookings", m => m.Bookings, v => v.ToString("0", CultureInfo.InvariantCulture)),
+        })
+        {
+            var max = months.Max(value);
+            <figure class="card card-body chart">
+                <figcaption><strong>@T[title]</strong><span class="small muted">@T["report.chart_peak", format(max)]</span></figcaption>
+                <ol class="columns">
+                    @foreach (var month in months)
+                    {
+                        var amount = value(month);
+                        var height = Share(amount, max);
+                        <li title="@($"{Name(month.Month)}: {format(amount)}")">
+                            <svg class="column" aria-hidden="true">
+                                @if (amount > 0)
+                                {
+                                    <rect class="bar" x="15%" width="70%" y="@Percent(100 - height)" height="@Percent(height)" rx="4" />
+                                    <rect class="bar" x="15%" width="70%" y="@Percent(100 - height / 2)" height="@Percent(height / 2)" />
+                                }
+                                <line class="baseline" x1="0" x2="100%" y1="100%" y2="100%" />
+                            </svg>
+                            <span aria-hidden="true">@month.Month.ToString("MMM", CultureInfo.CurrentUICulture)</span>
+                            <span class="visually-hidden">@Name(month.Month): @format(amount)</span>
+                        </li>
+                    }
+                </ol>
+            </figure>
+        }
+    </div>
+
+    @if (report.Revenue > 0)
+    {
+        var top = report.Lines.Max(l => l.Revenue);
+        <figure class="card card-body chart mb-1">
+            <figcaption><strong>@T["report.chart_resources", Name(report.Month)]</strong></figcaption>
+            <ul class="bar-rows">
+                @foreach (var line in report.Lines.Where(l => l.Revenue > 0))
+                {
+                    <li>
+                        <span>@line.Name</span>
+                        <svg aria-hidden="true"><rect class="bar" width="@Percent(Share(line.Revenue, top))" height="100%" rx="4" /></svg>
+                        <span class="nowrap">@Money(line.Revenue)</span>
+                    </li>
+                }
+            </ul>
+        </figure>
+    }
+
+    <section class="card mb-1">
+        <div class="card-head"><h2>@Name(report.Month)</h2></div>
+        @if (report.Lines.Count == 0)
+        {
+            <p class="card-body muted">@T["report.empty"]</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table table-cards">
+                    <thead>
+                        <tr>
+                            <th scope="col">@T["booking.resource"]</th>
+                            <th scope="col">@T["report.bookings"]</th>
+                            <th scope="col">@T["report.hours"]</th>
+                            <th scope="col">@T["report.memberships"]</th>
+                            <th scope="col">@T["report.revenue"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var line in report.Lines)
+                        {
+                            <tr>
+                                <td data-label="@T["booking.resource"]">@line.Name</td>
+                                <td data-label="@T["report.bookings"]">@line.Bookings</td>
+                                <td data-label="@T["report.hours"]">@line.Hours.ToString("0.##")</td>
+                                <td data-label="@T["report.memberships"]">@line.Memberships</td>
+                                <td data-label="@T["report.revenue"]" class="nowrap">@Money(line.Revenue)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section class="card">
+        <div class="card-head"><h2>@T["report.year"]</h2></div>
+        <div class="table-wrap">
+            <table class="table table-cards">
+                <thead>
+                    <tr>
+                        <th scope="col">@T["report.month"]</th>
+                        <th scope="col">@T["report.bookings"]</th>
+                        <th scope="col">@T["report.memberships"]</th>
+                        <th scope="col">@T["report.revenue"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var month in year)
+                    {
+                        <tr>
+                            <td data-label="@T["report.month"]" class="nowrap">@Name(month.Month)</td>
+                            <td data-label="@T["report.bookings"]">@month.Bookings</td>
+                            <td data-label="@T["report.memberships"]">@month.Memberships</td>
+                            <td data-label="@T["report.revenue"]" class="nowrap">@Money(month.Revenue)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <p class="small muted mt-1">@T["report.basis", Settings.Current.Settings.RetentionDays]</p>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private List<DateOnly> options = [];
+    private List<MonthReport> year = [];
+    private MonthReport? report;
+    private string selected = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var today = Settings.Clock.Today;
+        var current = new DateOnly(today.Year, today.Month, 1);
+        // A year ahead shows what is already committed; two years back is as far as anyone is likely to look.
+        options = Enumerable.Range(-24, 37).Select(i => current.AddMonths(i)).Reverse().ToList();
+        selected = Key(current);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var month = DateOnly.ParseExact(selected + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        year = await ReportData.MonthsAsync((await AuthState).User.Actor(), month, 12);
+        report = year[0];
+    }
+
+    private static decimal Share(decimal amount, decimal max) => max > 0 ? Math.Round(amount / max * 100, 2) : 0;
+
+    private static string Percent(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture) + "%";
+
+    private static string Key(DateOnly month) => month.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+    private static string Name(DateOnly month) => Formats.Month(month);
+
+    private static string Money(decimal amount) => "$" + amount.ToString("N2", CultureInfo.InvariantCulture);
+}
